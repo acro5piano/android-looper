@@ -22,6 +22,7 @@ import app.looper.domain.LoopMath
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -112,6 +113,8 @@ class SessionController(
     private var inputOpen = false
     private var backgrounded = false
     private var closed = false
+    private var audioLoaded = false
+    private var playWhenReady = false
     private var pendingSaves = 0
     private var saveFailed = false
     private var banner: String? = null
@@ -135,7 +138,6 @@ class SessionController(
     // ------------------------------------------------------------------ lifecycle
 
     suspend fun start() {
-        val t0 = System.nanoTime()
         val stored = withContext(io) { repo.load(sessionId) }
         val created = now()
         defaultTitle = LoopMath.defaultTitle(stored?.session?.practiceDate ?: created)
@@ -146,58 +148,68 @@ class SessionController(
             session = session.copy(practiceDate = created, title = defaultTitle, updatedAt = created)
         }
         val backingAsset = stored?.session?.backingAssetId?.let { stored.assets[it] }
-        android.util.Log.d("LOOPT", "loaded-db " + (System.nanoTime() - t0) / 1_000_000)
-        val rate = withContext(streams) { engine.openOutput(backingAsset?.sampleRate ?: 0) }
+        // Opening the output stream takes ~400 ms on some phones. Read the audio meanwhile and
+        // show the screen as soon as it is loaded; layers are added once the stream is open.
+        val output = scope.async(streams) { engine.openOutput(backingAsset?.sampleRate ?: 0) }
+        sampleRate = backingAsset?.sampleRate ?: 48000
+        val backing = backingAsset?.let { withContext(io) { engine.loadWav(repo.files.fileFor(it.fileName).path) } }
+        if (backingAsset != null && backing == null) banner = "The loop recording could not be read."
+        if (backing != null) {
+            backingHandle = backing.handle
+            backingSaved = true
+            timeline = backing.frames
+            val range = LoopMath.validRange(session.loopStartFrame, session.loopEndFrame, timeline, sampleRate)
+                ?: (0L to timeline)
+            session = session.copy(loopStartFrame = range.first, loopEndFrame = range.second)
+            waveform = withContext(io) { engine.waveform(backing.handle, backing.frames, WAVEFORM_BUCKETS) }
+        }
+        val loadedTakes = stored?.takes.orEmpty().map { t ->
+            val loaded = stored!!.assets[t.assetId]?.let { withContext(io) { engine.loadWav(repo.files.fileFor(it.fileName).path) } }
+            TakeModel(t, loaded?.handle, saved = true, missing = loaded == null || backing == null) to loaded
+        }
+        takes += loadedTakes.map { it.first }
+        audioLoaded = true
+        publish()
+
+        val rate = output.await()
         if (rate > 0) {
             sampleRate = rate
             outputOpen = true
         } else {
-            sampleRate = backingAsset?.sampleRate ?: 48000
             banner = "Couldn't open audio output. Close other audio apps and reopen this session."
         }
-
-        android.util.Log.d("LOOPT", "opened-output " + (System.nanoTime() - t0) / 1_000_000)
-        if (backingAsset != null) {
-            val loaded = withContext(io) { engine.loadWav(repo.files.fileFor(backingAsset.fileName).path) }
-            when {
-                loaded == null -> banner = "The loop recording could not be read."
-                loaded.sampleRate != sampleRate -> {
-                    engine.removeLayer(loaded.handle)
-                    banner = "This loop was recorded at ${loaded.sampleRate} Hz but the device is running at $sampleRate Hz."
-                }
-                else -> {
-                    backingHandle = loaded.handle
-                    backingSaved = true
-                    timeline = loaded.frames
-                    engine.addLayer(loaded.handle, 0, loaded.frames, session.backingGain, session.backingEnabled, true)
-                    engine.setTimeline(loaded.frames)
-                    val range = LoopMath.validRange(session.loopStartFrame, session.loopEndFrame, timeline, sampleRate)
-                        ?: (0L to timeline)
-                    session = session.copy(loopStartFrame = range.first, loopEndFrame = range.second)
-                    engine.setRange(range.first, range.second)
-                    waveform = withContext(io) { engine.waveform(loaded.handle, loaded.frames, WAVEFORM_BUCKETS) }
-                }
+        if (backing != null) {
+            if (backing.sampleRate != sampleRate) {
+                engine.removeLayer(backing.handle)
+                backingHandle = null
+                backingSaved = false
+                timeline = 0
+                waveform = null
+                banner = "This loop was recorded at ${backing.sampleRate} Hz but the device is running at $sampleRate Hz."
+            } else {
+                engine.addLayer(backing.handle, 0, backing.frames, session.backingGain, session.backingEnabled, true)
+                engine.setTimeline(backing.frames)
+                engine.setRange(session.loopStartFrame, session.loopEndFrame)
             }
         }
-        android.util.Log.d("LOOPT", "backing+waveform " + (System.nanoTime() - t0) / 1_000_000)
-        for (t in stored?.takes.orEmpty()) {
-            val asset = stored!!.assets[t.assetId]
-            val loaded = asset?.let { withContext(io) { engine.loadWav(repo.files.fileFor(it.fileName).path) } }
-            val model = TakeModel(t, loaded?.handle, saved = true)
-            if (loaded == null || loaded.sampleRate != sampleRate || backingHandle == null) {
+        for ((model, loaded) in loadedTakes) {
+            if (loaded == null) continue
+            val t = model.entity
+            if (model.missing || loaded.sampleRate != sampleRate || backingHandle == null) {
                 model.missing = true
-                loaded?.let { engine.removeLayer(it.handle) }
+                engine.removeLayer(loaded.handle)
                 model.handle = null
             } else {
                 engine.addLayer(loaded.handle, t.startFrame, minOf(t.frameCount, loaded.frames), t.gain, t.enabled, false)
             }
-            takes += model
         }
-        android.util.Log.d("LOOPT", "takes " + (System.nanoTime() - t0) / 1_000_000)
         phase = Phase.Idle
         refreshRoute()
+        if (playWhenReady) {
+            playWhenReady = false
+            play()
+        }
         publish()
-        android.util.Log.d("LOOPT", "published " + (System.nanoTime() - t0) / 1_000_000)
         if (autoTick) {
             tickJob = scope.launch {
                 while (isActive && !closed) {
@@ -308,6 +320,11 @@ class SessionController(
     // ------------------------------------------------------------------ transport
 
     fun play() {
+        if (phase == Phase.Loading) {
+            // Tapped before the output stream finished opening: start as soon as it has.
+            playWhenReady = backingHandle != null
+            return
+        }
         if (backingHandle == null || !outputOpen || phase in setOf(Phase.Loading, Phase.PreparingMic,
                 Phase.RecordingBacking, Phase.FinishingBacking)
         ) {
@@ -1017,7 +1034,7 @@ class SessionController(
         val key = recordingRouteKey()
         _state.value = SessionUiState(
             sessionId = sessionId,
-            loading = phase == Phase.Loading,
+            loading = !audioLoaded,
             title = session.title,
             notes = session.notes,
             practiceDate = session.practiceDate,

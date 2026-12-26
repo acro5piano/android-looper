@@ -411,7 +411,8 @@ private fun TransportBar(s: SessionUiState, c: SessionController, withMic: (MicA
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.Top) {
-                val ready = !s.loading && s.outputOpen
+                // Enabled while the output stream is still opening; Play then starts once it is ready.
+                val ready = !s.loading && (s.outputOpen || s.status == TransportStatus.Loading)
                 when {
                     s.status == TransportStatus.RecordingBacking -> {
                         RoundButton("Cancel", onClick = c::cancel, secondary = true) { Icon(Icons.Filled.Close, null) }

@@ -56,9 +56,7 @@ class SessionViewModel(app: Application, private val container: AppContainer, se
     }
 
     private val startJob = scope.launch {
-        val t0 = System.nanoTime()
         container.ready.join()
-        android.util.Log.d("LOOPT", "ready " + (System.nanoTime() - t0) / 1_000_000)
         controller.start()
     }
 

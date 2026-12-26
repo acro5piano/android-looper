@@ -18,11 +18,16 @@ OboeEngine::~OboeEngine() {
 }
 
 int32_t OboeEngine::openOutput(int32_t sampleRate, int32_t deviceId) {
-    std::lock_guard<std::mutex> lock(mu_);
-    closeOutputLocked();
-    disconnected_ = false;
-    if (core_) sampleRate = core_->sampleRate();
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        closeOutputLocked();
+        disconnected_ = false;
+        if (core_) sampleRate = core_->sampleRate();
+    }
 
+    // Opening and starting a stream can take a few hundred ms, so mu_ is not held meanwhile
+    // (loadWav and waveform can run). Stream open/close calls are serialized by the caller,
+    // and the data callback never takes mu_.
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -39,22 +44,27 @@ int32_t OboeEngine::openOutput(int32_t sampleRate, int32_t deviceId) {
     }
     if (deviceId > 0) builder.setDeviceId(deviceId);
 
-    oboe::Result r = builder.openStream(out_);
+    std::shared_ptr<oboe::AudioStream> stream;
+    oboe::Result r = builder.openStream(stream);
     if (r != oboe::Result::OK) {
         LOGW("openStream(output) failed: %s", oboe::convertToText(r));
-        out_.reset();
         return -1;
     }
-    channels_ = out_->getChannelCount();
-    const int32_t burst = std::max(1, out_->getFramesPerBurst());
-    out_->setBufferSizeInFrames(burst * 2);
-    chunk_ = std::max<int32_t>(4096, out_->getBufferCapacityInFrames());
-    mono_.assign(size_t(chunk_), 0.0f);
-    input_.assign(size_t(chunk_), 0.0f);
-    ensureCoreLocked(out_->getSampleRate());
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        out_ = stream;
+        channels_ = out_->getChannelCount();
+        const int32_t burst = std::max(1, out_->getFramesPerBurst());
+        out_->setBufferSizeInFrames(burst * 2);
+        chunk_ = std::max<int32_t>(4096, out_->getBufferCapacityInFrames());
+        mono_.assign(size_t(chunk_), 0.0f);
+        input_.assign(size_t(chunk_), 0.0f);
+        ensureCoreLocked(out_->getSampleRate());
+        running_ = true;
+    }
 
-    running_ = true;
-    r = out_->requestStart();
+    r = stream->requestStart();
+    std::lock_guard<std::mutex> lock(mu_);
     if (r != oboe::Result::OK) {
         LOGW("requestStart(output) failed: %s", oboe::convertToText(r));
         closeOutputLocked();
