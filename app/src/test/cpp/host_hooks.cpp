@@ -1,4 +1,4 @@
-// JNI hooks used only by JVM unit tests (app.guitarlooper.audio.HostAudio).
+// JNI hooks used only by JVM unit tests (app.looper.audio.HostAudio).
 #include <jni.h>
 
 #include "OfflineEngine.h"
@@ -9,7 +9,7 @@ namespace {
 OfflineEngine* H(jlong p) { return static_cast<OfflineEngine*>(reinterpret_cast<looper::EngineBase*>(p)); }
 }
 
-#define HFN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_app_guitarlooper_audio_HostAudio_##name
+#define HFN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_app_looper_audio_HostAudio_##name
 
 HFN(jfloatArray, render)(JNIEnv* env, jobject, jlong p, jlong frames, jint block) {
     auto v = H(p)->render(frames, block);

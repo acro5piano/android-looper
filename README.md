@@ -1,10 +1,9 @@
-# Guitar Practice Looper (Android)
+# Looper (Android)
 
-An offline, account-free Android app for practicing guitar improvisation:
-record a backing loop, record takes over it, compare them, overdub
-layers and keep notes on what to practice next.
+An offline, account-free looper for any instrument: record a loop, stack
+layers on top of it, and mute or unmute them.
 
-The brief is in [GuitarPracticeLooper.md](GuitarPracticeLooper.md). What was tested,
+The original brief is in [BRIEF.md](BRIEF.md). What was tested,
 and what still needs a physical-device check, is in [TEST_REPORT.md](TEST_REPORT.md).
 
 ## Build
@@ -50,19 +49,17 @@ The debug APK is not committed; build it with the command above (CI or a GitHub 
 
 ## Using it
 
-1. **New Session → Record Backing.** The microphone permission is requested at this point
-   and nowhere earlier. Play a progression and tap **Finish Backing**: the loop closes and
-   starts repeating.
-2. **Record Take** while it plays. A countdown runs to the next loop start (A), with
-   **Cancel** available. One pass is captured; then the backing plus the new take plays
-   back. Earlier takes stay muted during the attempt and are switched off afterwards.
-3. **Overdub** records while every enabled layer plays, then adds the new layer to the mix.
-4. Each row has **On/Off**, volume, **Only** (this take on, other takes off, backing
-   unchanged), name, **Notes** and a confirmed delete. **Undo/Redo** switch the newest
-   layer off and on again without deleting anything.
-5. Markers: drag the A/B handles under the waveform, or use **Set A/Set B** (at the
-   playhead), **−10 ms/+10 ms** and **Full Loop**. They are locked while armed or recording.
-6. **Audio** (top right): routes, microphone choice, recording offset per route,
+1. **+ → Record.** The microphone permission is requested at this point and nowhere
+   earlier. Play, then tap **Done**: the loop closes and starts repeating. This first
+   recording (Layer 1) sets the loop length.
+2. **Record** again to add a layer, while it plays or from Stopped. A countdown runs to
+   the next loop start (A), with **Cancel** available. One pass is recorded while you hear
+   every layer that is on; then the new layer joins the mix. **Done** ends it early.
+3. Every layer has an on/off switch (tap the row or the switch) and a ⋮ menu with
+   **Volume**, **Rename** and **Delete**. Layer 1 can only be deleted when it's the last one.
+4. Drag the A/B handles under the waveform to loop a section; tap the waveform to seek.
+   **Full loop** appears when a section is selected. Markers are locked while recording.
+5. **⚙** (top right): routes, microphone choice, recording offset per route,
    **Measure latency**, and optional echo cancellation.
 
 ### Latency on a phone without a headphone jack
@@ -73,7 +70,7 @@ test phone the reported latency (8 ms) was far below the real acoustic round tri
 (43 ms), so use **Measure latency (plays clicks)** once on the built-in speaker. It plays
 six clicks, finds them in the mic recording and sets the offset. With headphones the
 mic can't hear the output, so set the offset by ear. Offset changes only affect new
-recordings; existing takes are never moved.
+recordings; existing layers are never moved.
 
 ## Architecture
 
@@ -92,14 +89,14 @@ Compose UI (ui/…)  ──►  SessionController (session/)  ──►  AudioEn
   never schedules audio.
 * **Timeline.** The backing defines it. The loop is a half-open range [A, B) of at least
   500 ms. It wraps at B mid-buffer, with 2 ms fades at the boundaries that don't change
-  the cycle length. Each take stores its start frame and length on the backing timeline
+  the cycle length. Each overdub stores its start frame and length on the backing timeline
   and plays only where it overlaps the selection. Range edits never touch recordings.
 * **Capture alignment.** The core keeps about 5 s of mic history indexed by the frame clock.
-  A take for timeline frame *k* is taken from the input read at render frame
+  An overdub for timeline frame *k* is taken from the input read at render frame
   *k + compensation*. Positive compensation reads later input, so early notes are taken
   from buffered audio and the capture continues past B until the last note's tail arrives.
 * **Mixing.** Float mixing with per-layer gain smoothing (no clicks on toggles), edge fades
-  on takes, an instant-attack peak limiter at −0.45 dBFS and a hard ceiling. Live mic
+  on overdubs, an instant-attack peak limiter at −0.45 dBFS and a hard ceiling. Live mic
   input is never sent to the output, and playback is never mixed into a recording.
 * **Thread safety.** Buffers are owned by the control side and handed to the audio thread
   as raw pointers through the command queue. They are freed only after the audio thread
@@ -107,19 +104,20 @@ Compose UI (ui/…)  ──►  SessionController (session/)  ──►  AudioEn
 * **Persistence.** Room tables `sessions`, `takes`, `audio_assets`. Each asset stores its
   sample rate. Recordings are lossless mono 32-bit float WAV in app-private storage,
   written to `*.tmp`, fsynced, renamed, then committed to the database. At launch the app
-  removes leftover `.tmp` files, unreferenced files and orphaned asset rows. Backing assets
-  are shared by **Practice Again** entries and deleted only when the last reference goes.
+  removes leftover `.tmp` files, unreferenced files and orphaned asset rows. An asset is
+  deleted only when the last session or layer referencing it goes. (The `takes` table
+  holds every layer after the first; the first is the session's backing asset.)
 * **Interruptions.** Backgrounding, audio-focus loss and device disconnects stop
-  capture, keep the valid part of a partial take, release the microphone and reopen
+  capture, keep the valid part of a partial overdub, release the microphone and reopen
   output when appropriate. Previous recordings are never touched.
 
 ## Known limitations
 
 * Audio is held in memory while a session is open. A backing can be up to 5 minutes long:
   about 58 MB is reserved during backing capture and trimmed afterwards.
-* Takes and overdubs in progress live in memory. Process death mid-capture loses that
+* Overdubs in progress live in memory. Process death mid-capture loses that
   capture; everything saved before it is kept.
 * Playback stops when the app goes to the background (no foreground service).
 * Echo cancellation uses the platform `AcousticEchoCanceler` on the capture session. It
-  can change guitar tone, is off by default, and whether it helps depends on the device.
+  can change your tone, is off by default, and whether it helps depends on the device.
 * Deferred, as the brief asks: metronome, export, cloud sync, effects.

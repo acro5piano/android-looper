@@ -1,4 +1,29 @@
-# Test report — 2026-12-25
+# Test report
+
+## Update — 2026-12-26: rename and simplified UI
+
+Changes: the app is now **Looper** (`app.looper`), recording is overdub-only (Record Take,
+Only, Undo/Redo and Practice Again removed), and both screens were reduced to the essentials.
+The native core is unchanged.
+
+* `./gradlew check` → **BUILD SUCCESSFUL**: all C++ core checks pass and 15/15 JVM tests pass.
+  `SessionFlowTest` now covers backing → two overdubs (each hears every enabled layer) →
+  mute/unmute keeps the playhead → cancel while armed / during capture restores the mix →
+  partial overdub on Stop → cold restart. `RepositoryTest` replaces the Practice Again test
+  with a delete-session test (rows and files removed).
+* Later the same day: every recording is now a plain layer (Layer 1 sets the loop length and can
+  be renamed, and deleted once it's the last layer), Notes are hidden, and screens slide
+  horizontally instead of crossfading.
+* On the SM-A576Q (built-in speaker and mic, no instrument), starting from cleared app data:
+  recorded a loop, recorded a layer (countdown → Overdubbing → Done), toggled layers during
+  playback, used the layer and session menus, deleted the only layer (session empty again,
+  file removed), deleted the test session. Recorded the screen to check the list → session
+  slide. These were UI/flow checks, not audio-quality measurements.
+
+The report below is the original delivery's (2026-12-25). Where it mentions Record Take,
+Only, Undo/Redo or Practice Again, those features have since been removed.
+
+## Original report — 2026-12-25
 
 The report has three parts, kept separate on purpose:
 

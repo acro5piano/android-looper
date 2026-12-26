@@ -1,4 +1,4 @@
-// JNI surface for app.guitarlooper.audio.NativeEngine. Compiled into both the
+// JNI surface for app.looper.audio.NativeEngine. Compiled into both the
 // Android library (Oboe streams) and the host test library (offline streams).
 #include <jni.h>
 
@@ -32,7 +32,7 @@ jlongArray longs(JNIEnv* env, const std::vector<int64_t>& v) {
 
 }  // namespace
 
-#define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_app_guitarlooper_audio_NativeEngine_##name
+#define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_app_looper_audio_NativeEngine_##name
 
 FN(jlong, create)(JNIEnv*, jobject) { return reinterpret_cast<jlong>(looper::createPlatformEngine()); }
 FN(void, destroy)(JNIEnv*, jobject, jlong p) { delete E(p); }

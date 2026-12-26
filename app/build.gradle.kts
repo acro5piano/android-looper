@@ -9,14 +9,14 @@ plugins {
 val cmakeVersion = "4.1.2"
 
 android {
-    namespace = "app.guitarlooper"
+    namespace = "app.looper"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "app.guitarlooper"
+        applicationId = "app.looper"
         minSdk = 29
         targetSdk = 37
         versionCode = 1
