@@ -59,7 +59,9 @@ The debug APK is not committed; build it with the command above (CI or a GitHub 
    **Volume**, **Rename** and **Delete**. Layer 1 can only be deleted when it's the last one.
 4. Drag the A/B handles under the waveform to loop a section; tap the waveform to seek.
    **Full loop** appears when a section is selected. Markers are locked while recording.
-5. **⚙** (top right): routes, microphone choice, recording offset per route,
+5. **Share** (top right) exports one pass of the loop (A–B) as you hear it now — enabled
+   layers at their volumes — as a 16-bit WAV and opens the share sheet (LINE, mail, AI apps…).
+6. **⚙** (top right): routes, microphone choice, recording offset per route,
    **Measure latency**, and optional echo cancellation.
 
 ### Latency on a phone without a headphone jack
@@ -120,4 +122,4 @@ Compose UI (ui/…)  ──►  SessionController (session/)  ──►  AudioEn
 * Playback stops when the app goes to the background (no foreground service).
 * Echo cancellation uses the platform `AcousticEchoCanceler` on the capture session. It
   can change your tone, is off by default, and whether it helps depends on the device.
-* Deferred, as the brief asks: metronome, export, cloud sync, effects.
+* Deferred: metronome, cloud sync, effects. Export is a single mixed WAV via the share sheet.

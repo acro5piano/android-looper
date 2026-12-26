@@ -2,6 +2,8 @@ package app.looper.ui.session
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,6 +88,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,6 +102,8 @@ import app.looper.session.TakeUi
 import app.looper.session.TransportStatus
 import app.looper.ui.theme.ArmedAmber
 import app.looper.ui.theme.RecordRed
+import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.roundToInt
 
 private enum class MicAction { Backing, Overdub, Calibrate }
@@ -181,6 +188,15 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit) {
                     }
                 },
                 actions = {
+                    val scope = rememberCoroutineScope()
+                    IconButton(
+                        onClick = {
+                            scope.launch { vm.exportForShare()?.let { shareAudio(context, it) } }
+                        },
+                        enabled = s.hasBacking && !s.isCapturing && s.status != TransportStatus.RecordingBacking,
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = "Share audio")
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Audio settings")
                     }
@@ -245,6 +261,17 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit) {
     if (showSettings) {
         AudioSettingsSheet(s, c, onMeasure = { withMic(MicAction.Calibrate) }, onDismiss = { showSettings = false })
     }
+}
+
+/** Opens the share sheet for a WAV file in the FileProvider's "shared" cache folder. */
+private fun shareAudio(context: Context, file: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("audio/wav")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(file.name, uri)
+    context.startActivity(Intent.createChooser(send, null))
 }
 
 private fun runMic(c: SessionController, action: MicAction) = when (action) {

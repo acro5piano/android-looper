@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 class SessionViewModel(app: Application, private val container: AppContainer, sessionId: String) : ViewModel() {
     // Outlives the ViewModel long enough to finish saving after the screen closes.
@@ -49,6 +50,11 @@ class SessionViewModel(app: Application, private val container: AppContainer, se
     )
 
     val state: StateFlow<SessionUiState> = controller.state
+
+    private val shareDir = File(app.cacheDir, "shared")
+
+    /** The current mix as a WAV file ready to share, or null on failure. */
+    suspend fun exportForShare(): File? = controller.exportMix(shareDir)
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = controller.onRoutesChanged()

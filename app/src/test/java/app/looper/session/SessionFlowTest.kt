@@ -15,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -147,6 +148,11 @@ class SessionFlowTest {
         val reference = h.pump(500)
         h.controller.stop()
         h.pump(20)
+
+        // Sharing exports one pass of A–B as a 16-bit WAV named after the session.
+        val exported = h.controller.exportMix(File(context.cacheDir, "export-test"))!!
+        assertEquals("練習 — Übung 🎸.wav", exported.name)
+        assertEquals(44L + 2 * (72000 - 24480), exported.length())
 
         delay(800) // let debounced autosaves run
         h.controller.close()

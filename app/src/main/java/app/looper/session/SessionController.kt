@@ -12,8 +12,10 @@ import app.looper.audio.EchoStatus
 import app.looper.audio.EngineEvent
 import app.looper.audio.EngineSnapshot
 import app.looper.audio.LatencyCalibrator
+import app.looper.audio.Mixdown
 import app.looper.audio.RouteInfo
 import app.looper.audio.RouteResolver
+import app.looper.audio.WavFiles
 import app.looper.data.AudioAssetEntity
 import app.looper.data.SessionEntity
 import app.looper.data.SessionRepository
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 
@@ -432,6 +435,54 @@ class SessionController(
         session = session.copy(backingName = name)
         scheduleSessionSave()
         publish()
+    }
+
+    /**
+     * Writes one pass of the loop (A–B), mixed as it plays now (enabled layers at their
+     * volumes), to a 16-bit WAV in [dir] named after the session. Returns null on failure.
+     */
+    suspend fun exportMix(dir: File): File? {
+        if (backingHandle == null || phase != Phase.Idle) return null
+        if (pendingSaves > 0) {
+            message("Still saving. Try again in a moment.")
+            publish()
+            return null
+        }
+        val a = session.loopStartFrame
+        val b = session.loopEndFrame
+        val rate = sampleRate
+        val title = session.title.ifBlank { defaultTitle }
+        val sources = buildList {
+            if (session.backingEnabled) session.backingAssetId?.let { add(Triple(it, 0L, session.backingGain) to Long.MAX_VALUE) }
+            for (t in takes) {
+                val e = t.entity
+                if (t.saved && !t.deleted && !t.missing && e.enabled) add(Triple(e.assetId, e.startFrame, e.gain) to e.frameCount)
+            }
+        }
+        if (sources.isEmpty()) {
+            message("Turn on a layer to share.")
+            publish()
+            return null
+        }
+        val result = runCatching {
+            withContext(io) {
+                val assets = repo.load(sessionId)?.assets.orEmpty()
+                val layers = sources.mapNotNull { (src, frames) ->
+                    val (assetId, start, gain) = src
+                    val file = assets[assetId]?.let { repo.files.fileFor(it.fileName) } ?: return@mapNotNull null
+                    val samples = WavFiles.readFloat(file)
+                    Mixdown.Layer(if (samples.size > frames) samples.copyOf(frames.toInt()) else samples, start, gain)
+                }
+                dir.mkdirs()
+                dir.listFiles()?.forEach { it.delete() }
+                val name = title.replace(Regex("""[\\/:*?"<>|]"""), "-").trim().ifEmpty { "Looper" }
+                File(dir, "$name.wav").also { Mixdown.writePcm16(it, Mixdown.mix(layers, a, b), rate) }
+            }
+        }
+        return result.onFailure {
+            message("Couldn't export the audio: ${it.message ?: "storage error"}.")
+            publish()
+        }.getOrNull()
     }
 
     // ------------------------------------------------------------------ overdubs
