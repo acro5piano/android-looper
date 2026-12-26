@@ -15,6 +15,7 @@ object HostAudio {
     private external fun setLoopback(ptr: Long, delay: Long, gain: Float)
     private external fun setReportedLatency(ptr: Long, out: Double, inp: Double)
     private external fun simulateDisconnect(ptr: Long)
+    private external fun setRecordingBoost(ptr: Long, on: Boolean)
 
     fun render(e: AudioEngine, frames: Long, block: Int = 192): FloatArray = render(e.nativeHandle, frames, block)
 
@@ -27,4 +28,7 @@ object HostAudio {
     fun setLoopback(e: AudioEngine, delayFrames: Long, gain: Float) = setLoopback(e.nativeHandle, delayFrames, gain)
     fun setReportedLatency(e: AudioEngine, outMs: Double, inMs: Double) = setReportedLatency(e.nativeHandle, outMs, inMs)
     fun simulateDisconnect(e: AudioEngine) = simulateDisconnect(e.nativeHandle)
+
+    /** Off keeps scripted levels as recorded, so tests can tell layers apart by level. */
+    fun setRecordingBoost(e: AudioEngine, on: Boolean) = setRecordingBoost(e.nativeHandle, on)
 }

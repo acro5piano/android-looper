@@ -1,11 +1,13 @@
 // Host tests for the real-time looper core. Audio here is synthetic and
 // rendered offline; none of these tests use a real microphone or speaker.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "../../main/cpp/core/Wav.h"
@@ -155,6 +157,51 @@ int main() {
         CHECK(readWav(path, wd).empty());
         std::remove(path.c_str());
         CHECK(wd.samples == takeData);
+    });
+
+    run("finish_recording_boosts_quiet_audio_without_a_jump", [] {
+        OfflineEngine e;
+        e.openOutput(SR, 0);
+        const int64_t T = sec(2);
+        std::vector<float> quiet(static_cast<size_t>(T));
+        for (int64_t i = 0; i < T; ++i) quiet[size_t(i)] = 0.05f * float(std::sin(2.0 * M_PI * 220.0 * double(i) / SR));
+        const int back = loadSignal(e, quiet, "quiet");
+        e.addLayer(back, 0, T, 1.0f, true, true);
+        e.setTimeline(T);
+        e.play();
+        auto before = e.render(sec(0.5), 256);
+        CHECK(e.finishRecording(back, T));
+        auto after = e.render(sec(1), 256);
+        // Continuous across the buffer swap, then at the target level.
+        float maxStep = 0.0f;
+        for (size_t i = 1; i < after.size(); ++i) maxStep = std::max(maxStep, std::fabs(after[i] - after[i - 1]));
+        CHECK(std::fabs(after[0] - before.back()) < 0.05f);
+        CHECK(maxStep < 0.05f);
+        float peak = 0.0f;
+        for (int64_t i = sec(0.1); i < sec(1); ++i) peak = std::max(peak, std::fabs(after[size_t(i)]));
+        CHECK_NEAR(peak, EngineBase::kRecordingPeak, 0.01);
+        const std::string path = tempPath("boosted");
+        CHECK(e.writeWav(back, T, path));
+        WavData wd;
+        CHECK(readWav(path, wd).empty());
+        std::remove(path.c_str());
+        float filePeak = 0.0f;
+        for (float v : wd.samples) filePeak = std::max(filePeak, std::fabs(v));
+        CHECK_NEAR(filePeak, EngineBase::kRecordingPeak, 1e-4);
+
+        // Loud recordings stay as they are; near-silence is boosted at most kMaxRecordingBoost.
+        std::vector<float> loud(size_t(sec(1)), 0.9f);
+        const int l = loadSignal(e, loud, "loud");
+        CHECK(e.finishRecording(l, sec(1)));
+        std::vector<float> hiss(size_t(sec(1)), 0.001f);
+        const int h = loadSignal(e, hiss, "hiss");
+        CHECK(e.finishRecording(h, sec(1)));
+        for (auto [handle, expected] : {std::pair{l, 0.9f}, std::pair{h, 0.001f * EngineBase::kMaxRecordingBoost}}) {
+            CHECK(e.writeWav(handle, sec(1), path));
+            CHECK(readWav(path, wd).empty());
+            std::remove(path.c_str());
+            CHECK_NEAR(wd.samples[0], expected, 1e-6);
+        }
     });
 
     run("record_take_latency_compensation_and_mute_previous_takes", [] {

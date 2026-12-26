@@ -104,6 +104,8 @@ void LooperCore::apply(const Command& c) {
             if (backingActive && back_.handle == c.handle) break;
             l->buffer = c.buffer;
             l->frames = std::min(l->frames, c.buffer->capacity);
+            // gain = how much louder the new buffer is; ramp up to it instead of jumping.
+            if (c.gain > 0.0f) l->smoothed /= c.gain;
             break;
         }
         case Command::SetEnabled: {

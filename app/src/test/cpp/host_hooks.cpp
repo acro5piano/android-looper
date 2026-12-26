@@ -28,3 +28,4 @@ HFN(void, setReportedLatency)(JNIEnv*, jobject, jlong p, jdouble out, jdouble in
     H(p)->setReportedLatency(out, in);
 }
 HFN(void, simulateDisconnect)(JNIEnv*, jobject, jlong p) { H(p)->simulateDisconnect(); }
+HFN(void, setRecordingBoost)(JNIEnv*, jobject, jlong p, jboolean on) { H(p)->setRecordingBoost(on); }

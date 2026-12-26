@@ -18,6 +18,8 @@ namespace looper {
 // actual audio streams (Oboe on Android, an offline renderer on the host).
 class EngineBase {
 public:
+    static constexpr float kRecordingPeak = 0.7f;       // about -3 dBFS; the output limiter catches stacked peaks
+    static constexpr float kMaxRecordingBoost = 16.0f;  // +24 dB
     virtual ~EngineBase() = default;
 
     // Platform stream management.
@@ -38,7 +40,9 @@ public:
 
     bool addLayer(int32_t handle, int64_t start, int64_t frames, float gain, bool enabled, bool backing);
     void removeLayer(int32_t handle);
-    bool compact(int32_t handle, int64_t frames);
+    // Trims a completed recording to [frames] and boosts quiet recordings towards
+    // kRecordingPeak. Call before writeWav and waveform.
+    bool finishRecording(int32_t handle, int64_t frames);
     bool writeWav(int32_t handle, int64_t frames, const std::string& path);
     std::vector<float> waveform(int32_t handle, int64_t frames, int32_t buckets);
 
@@ -70,6 +74,7 @@ protected:
     std::mutex mu_;
     std::unique_ptr<LooperCore> core_;
     bool running_ = false;
+    bool boostRecordings_ = true;
 
 private:
     std::shared_ptr<AudioBuffer> bufferLocked(int32_t handle);

@@ -100,6 +100,10 @@ Compose UI (ui/…)  ──►  SessionController (session/)  ──►  AudioEn
 * **Mixing.** Float mixing with per-layer gain smoothing (no clicks on toggles), edge fades
   on overdubs, an instant-attack peak limiter at −0.45 dBFS and a hard ceiling. Live mic
   input is never sent to the output, and playback is never mixed into a recording.
+* **Recording level.** The mic is opened without AGC, so an instrument records far below
+  full scale. When a recording completes, it is boosted so its peak reaches −3 dBFS (at
+  most +24 dB, never attenuated) before it is saved. The swap ramps through the layer's
+  gain smoothing, so the level rises without a click.
 * **Thread safety.** Buffers are owned by the control side and handed to the audio thread
   as raw pointers through the command queue. They are freed only after the audio thread
   acknowledges, via a sequence number, that it no longer uses them.

@@ -26,6 +26,7 @@ public:
     void setLoopback(int64_t delayFrames, float gain);
     void setReportedLatency(double outMs, double inMs);
     void simulateDisconnect();
+    void setRecordingBoost(bool on) { boostRecordings_ = on; }
 
 private:
     bool outputOpen_ = false;

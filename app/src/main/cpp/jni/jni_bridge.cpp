@@ -70,7 +70,7 @@ FN(jboolean, addLayer)(JNIEnv*, jobject, jlong p, jint h, jlong start, jlong fra
     return E(p)->addLayer(h, start, frames, gain, on, backing);
 }
 FN(void, removeLayer)(JNIEnv*, jobject, jlong p, jint h) { E(p)->removeLayer(h); }
-FN(jboolean, compact)(JNIEnv*, jobject, jlong p, jint h, jlong frames) { return E(p)->compact(h, frames); }
+FN(jboolean, finishRecording)(JNIEnv*, jobject, jlong p, jint h, jlong frames) { return E(p)->finishRecording(h, frames); }
 FN(jboolean, writeWav)(JNIEnv* env, jobject, jlong p, jint h, jlong frames, jstring path) {
     return E(p)->writeWav(h, frames, str(env, path));
 }

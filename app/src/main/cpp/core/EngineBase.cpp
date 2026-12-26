@@ -112,27 +112,34 @@ void EngineBase::removeLayer(int32_t handle) {
     postLocked(c);
 }
 
-bool EngineBase::compact(int32_t handle, int64_t frames) {
+bool EngineBase::finishRecording(int32_t handle, int64_t frames) {
     std::shared_ptr<AudioBuffer> old;
     {
         std::lock_guard<std::mutex> lock(mu_);
         old = bufferLocked(handle);
     }
     if (!old || frames <= 0 || frames > old->capacity) return false;
-    if (frames == old->capacity) return true;
+    // Phone mics without AGC record an instrument far below full scale, so boost each
+    // recording towards kRecordingPeak. Never attenuate, and cap the boost so a near-silent
+    // recording does not turn into loud noise.
+    float peak = 0.0f;
+    for (int64_t i = 0; i < frames; ++i) peak = std::max(peak, std::fabs(old->data[i]));
+    const float scale = boostRecordings_ && peak > 0.0f ? std::clamp(kRecordingPeak / peak, 1.0f, kMaxRecordingBoost) : 1.0f;
+    if (frames == old->capacity && scale == 1.0f) return true;
     std::shared_ptr<AudioBuffer> fresh;
     try {
         fresh = std::make_shared<AudioBuffer>(frames);
     } catch (const std::bad_alloc&) {
         return false;
     }
-    std::copy(old->data.get(), old->data.get() + frames, fresh->data.get());
+    for (int64_t i = 0; i < frames; ++i) fresh->data[i] = old->data[i] * scale;
     std::lock_guard<std::mutex> lock(mu_);
     if (bufferLocked(handle) != old) return false;
     Command c;
     c.type = Command::ReplaceBuffer;
     c.handle = handle;
     c.buffer = fresh.get();
+    c.gain = scale;
     buffers_[handle] = fresh;
     retired_.emplace_back(seq_ + 1, old);
     postLocked(c);

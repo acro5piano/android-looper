@@ -793,7 +793,7 @@ class SessionController(
             val fileName = "$assetId.wav"
             val written = runCatching {
                 withContext(io) {
-                    engine.compact(handle, frames)
+                    engine.finishRecording(handle, frames)
                     waveform = engine.waveform(handle, frames, WAVEFORM_BUCKETS)
                     writeAudio(handle, frames, fileName)
                 }
@@ -874,7 +874,7 @@ class SessionController(
             val fileName = "${e0.assetId}.wav"
             val result = runCatching {
                 withContext(io) {
-                    engine.compact(handle, e0.frameCount)
+                    engine.finishRecording(handle, e0.frameCount)
                     writeAudio(handle, e0.frameCount, fileName)
                 }
                 val asset = AudioAssetEntity(e0.assetId, fileName, sampleRate, e0.frameCount, 1, now())

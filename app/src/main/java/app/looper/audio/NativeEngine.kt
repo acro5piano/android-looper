@@ -32,7 +32,7 @@ internal object NativeEngine {
         ptr: Long, handle: Int, start: Long, frames: Long, gain: Float, enabled: Boolean, backing: Boolean,
     ): Boolean
     external fun removeLayer(ptr: Long, handle: Int)
-    external fun compact(ptr: Long, handle: Int, frames: Long): Boolean
+    external fun finishRecording(ptr: Long, handle: Int, frames: Long): Boolean
     external fun writeWav(ptr: Long, handle: Int, frames: Long, path: String): Boolean
     external fun waveform(ptr: Long, handle: Int, frames: Long, buckets: Int): FloatArray
     external fun setEnabled(ptr: Long, handle: Int, enabled: Boolean)

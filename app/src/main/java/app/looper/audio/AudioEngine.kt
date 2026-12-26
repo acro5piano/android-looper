@@ -108,7 +108,7 @@ class AudioEngine {
     fun addLayer(handle: Int, start: Long, frames: Long, gain: Float, enabled: Boolean, backing: Boolean): Boolean =
         NativeEngine.addLayer(ptr, handle, start, frames, gain, enabled, backing)
     fun removeLayer(handle: Int) = NativeEngine.removeLayer(ptr, handle)
-    fun compact(handle: Int, frames: Long): Boolean = NativeEngine.compact(ptr, handle, frames)
+    fun finishRecording(handle: Int, frames: Long): Boolean = NativeEngine.finishRecording(ptr, handle, frames)
     fun writeWav(handle: Int, frames: Long, path: String): Boolean = NativeEngine.writeWav(ptr, handle, frames, path)
     fun waveform(handle: Int, frames: Long, buckets: Int): FloatArray = NativeEngine.waveform(ptr, handle, frames, buckets)
     fun setEnabled(handle: Int, enabled: Boolean) = NativeEngine.setEnabled(ptr, handle, enabled)

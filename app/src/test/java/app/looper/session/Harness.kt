@@ -41,6 +41,7 @@ class Harness(
     suspend fun start() {
         controller.start()
         HostAudio.setReportedLatency(engine, 5.0, 5.0)
+        HostAudio.setRecordingBoost(engine, false)
     }
 
     /** Renders audio in 20 ms steps, polling the controller in between. */
