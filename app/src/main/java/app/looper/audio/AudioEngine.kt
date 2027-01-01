@@ -13,6 +13,10 @@ data class EngineSnapshot(
     val backingFramesRecorded: Long,
     val captureFilled: Long,
     val loops: Long,
+    /** Passes of the loop since playback started at the top of the song. */
+    val cycle: Long,
+    /** Song cycle at which the current overdub's first pass started. */
+    val captureCycle: Long,
     val playing: Boolean,
     val captureState: CaptureState,
     val backingRecording: Boolean,
@@ -21,7 +25,7 @@ data class EngineSnapshot(
     val streamRunning: Boolean,
 ) {
     companion object {
-        val EMPTY = EngineSnapshot(0, 0, 0, 0, 0, 0, 0, 0, false, CaptureState.Idle, false, 0f, 0f, false)
+        val EMPTY = EngineSnapshot(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, CaptureState.Idle, false, 0f, 0f, false)
     }
 }
 
@@ -29,8 +33,9 @@ sealed interface EngineEvent {
     val handle: Int
 
     data class CaptureStarted(override val handle: Int, val startFrame: Long) : EngineEvent
-    data class CapturePassEnded(override val handle: Int, val frames: Long) : EngineEvent
-    data class CaptureCompleted(override val handle: Int, val frames: Long) : EngineEvent
+    /** [phase]: song cycle (mod the take's passes) at which its first pass plays. */
+    data class CapturePassEnded(override val handle: Int, val frames: Long, val phase: Int) : EngineEvent
+    data class CaptureCompleted(override val handle: Int, val frames: Long, val phase: Int) : EngineEvent
     data class CaptureCancelled(override val handle: Int, val reason: CancelReason) : EngineEvent
     data class BackingCompleted(override val handle: Int, val frames: Long) : EngineEvent
     data class BackingTooShort(override val handle: Int, val frames: Long) : EngineEvent
@@ -105,8 +110,11 @@ class AudioEngine {
     }
 
     fun lastError(): String = NativeEngine.lastError(ptr)
-    fun addLayer(handle: Int, start: Long, frames: Long, gain: Float, enabled: Boolean, backing: Boolean): Boolean =
-        NativeEngine.addLayer(ptr, handle, start, frames, gain, enabled, backing)
+    /** [passFrames] and [phase] place a layer that spans several passes of the loop; see [app.looper.domain.LoopMath.passes]. */
+    fun addLayer(
+        handle: Int, start: Long, frames: Long, gain: Float, enabled: Boolean, backing: Boolean,
+        passFrames: Long = 0, phase: Int = 0,
+    ): Boolean = NativeEngine.addLayer(ptr, handle, start, frames, gain, enabled, backing, passFrames, phase.toLong())
     fun removeLayer(handle: Int) = NativeEngine.removeLayer(ptr, handle)
     fun finishRecording(handle: Int, frames: Long): Boolean = NativeEngine.finishRecording(ptr, handle, frames)
     fun writeWav(handle: Int, frames: Long, path: String): Boolean = NativeEngine.writeWav(ptr, handle, frames, path)
@@ -129,10 +137,11 @@ class AudioEngine {
 
     fun snapshot(): EngineSnapshot {
         val v = NativeEngine.snapshot(ptr)
-        if (v.size < 14) return EngineSnapshot.EMPTY
+        if (v.size < 16) return EngineSnapshot.EMPTY
         return EngineSnapshot(
             playhead = v[0], clock = v[1], loopStart = v[2], loopEnd = v[3], timeline = v[4],
-            backingFramesRecorded = v[5], captureFilled = v[6], loops = v[7], playing = v[8] != 0L,
+            backingFramesRecorded = v[5], captureFilled = v[6], loops = v[7], cycle = v[14], captureCycle = v[15],
+            playing = v[8] != 0L,
             captureState = CaptureState.entries[v[9].toInt().coerceIn(0, 3)], backingRecording = v[10] != 0L,
             inputPeak = v[11] / 1000f, outputPeak = v[12] / 1000f, streamRunning = v[13] != 0L,
         )
@@ -140,15 +149,15 @@ class AudioEngine {
 
     fun pollEvents(): List<EngineEvent> {
         val v = NativeEngine.pollEvents(ptr)
-        val out = ArrayList<EngineEvent>(v.size / 4)
+        val out = ArrayList<EngineEvent>(v.size / 5)
         var i = 0
-        while (i + 3 < v.size) {
+        while (i + 4 < v.size) {
             val h = v[i + 1].toInt()
             val f = v[i + 2]
             when (v[i].toInt()) {
                 1 -> out += EngineEvent.CaptureStarted(h, f)
-                2 -> out += EngineEvent.CapturePassEnded(h, f)
-                3 -> out += EngineEvent.CaptureCompleted(h, f)
+                2 -> out += EngineEvent.CapturePassEnded(h, f, v[i + 4].toInt())
+                3 -> out += EngineEvent.CaptureCompleted(h, f, v[i + 4].toInt())
                 4 -> out += EngineEvent.CaptureCancelled(
                     h,
                     when (f) {
@@ -162,7 +171,7 @@ class AudioEngine {
                 7 -> out += EngineEvent.BackingCancelled(h)
                 8 -> out += EngineEvent.BackingLimitReached(h, f)
             }
-            i += 4
+            i += 5
         }
         return out
     }

@@ -7,7 +7,29 @@ namespace looper {
 
 namespace {
 constexpr float kLimiterThreshold = 0.95f;
+
+int64_t floorMod(int64_t a, int64_t n) {
+    const int64_t r = a % n;
+    return r < 0 ? r + n : r;
 }
+
+int64_t passesFor(int64_t frames, int64_t stride) {
+    return stride > 0 ? std::max<int64_t>(1, (frames + stride - 1) / stride) : 1;
+}
+
+constexpr int64_t kMaxSongPasses = int64_t(1) << 40;
+
+int64_t lcm(int64_t a, int64_t b) {
+    int64_t x = a, y = b;
+    while (y != 0) {
+        const int64_t t = x % y;
+        x = y;
+        y = t;
+    }
+    const int64_t r = a / x;
+    return r > kMaxSongPasses / b ? kMaxSongPasses : r * b;
+}
+}  // namespace
 
 LooperCore::LooperCore(int32_t sampleRate)
     : sampleRate_(sampleRate),
@@ -30,6 +52,8 @@ CoreStatus LooperCore::status() const {
     s.backingFrames = sBackingFrames_.load(std::memory_order_relaxed);
     s.captureFilled = sFilled_.load(std::memory_order_relaxed);
     s.loops = sLoops_.load(std::memory_order_relaxed);
+    s.cycle = sCycle_.load(std::memory_order_relaxed);
+    s.captureCycle = sCaptureCycle_.load(std::memory_order_relaxed);
     s.playing = sPlaying_.load(std::memory_order_relaxed);
     s.captureState = sCapture_.load(std::memory_order_relaxed);
     s.backingState = sBacking_.load(std::memory_order_relaxed);
@@ -57,8 +81,8 @@ LooperCore::Layer* LooperCore::find(int32_t handle) {
     return nullptr;
 }
 
-void LooperCore::emit(int32_t type, int32_t handle, int64_t frames, int64_t clock) {
-    events_.push(Event{type, handle, frames, clock});
+void LooperCore::emit(int32_t type, int32_t handle, int64_t frames, int64_t clock, int64_t extra) {
+    events_.push(Event{type, handle, frames, clock, extra});
 }
 
 void LooperCore::apply(const Command& c) {
@@ -73,6 +97,9 @@ void LooperCore::apply(const Command& c) {
             l.buffer = c.buffer;
             l.start = c.a;
             l.frames = std::clamp<int64_t>(c.b, 0, c.buffer->capacity);
+            l.stride = std::max<int64_t>(0, c.stride);
+            l.passes = passesFor(l.frames, l.stride);
+            l.phase = c.phase;
             l.gain = c.gain;
             l.enabled = (c.flags & kLayerEnabled) != 0;
             l.backing = (c.flags & kLayerBacking) != 0;
@@ -140,6 +167,7 @@ void LooperCore::apply(const Command& c) {
             if (!playing_) {
                 playing_ = true;
                 pendingJump_ = -1;
+                cycle_ = 0;
                 if (playhead_ < a_ || playhead_ >= b_) playhead_ = a_;
                 for (int i = 0; i < numLayers_; ++i) {
                     layers_[i].smoothed = layers_[i].enabled ? layers_[i].gain : 0.0f;
@@ -228,6 +256,7 @@ void LooperCore::apply(const Command& c) {
                 playing_ = true;
                 pendingJump_ = -1;
                 playhead_ = a_;
+                cycle_ = 0;
                 startTransportRamp();
                 beginCapture(clock_);
             }
@@ -250,9 +279,13 @@ void LooperCore::apply(const Command& c) {
                     cancelCapture(true);
                 } else {
                     cap_.musicalEnd = end;
-                    if (l) l->frames = end;
+                    if (l) {
+                        l->frames = end;
+                        l->passes = passesFor(end, l->stride);
+                        l->phase = floorMod(cap_.cycle0, l->passes);
+                    }
                     cap_.state = CaptureState::Idle;
-                    emit(kEvCaptureCompleted, cap_.handle, end, clock_);
+                    emit(kEvCaptureCompleted, cap_.handle, end, clock_, l ? l->phase : 0);
                 }
             }
             if (back_.state != BackingState::Idle) {
@@ -288,8 +321,11 @@ void LooperCore::beginCapture(int64_t clock) {
     cap_.length = b_ - a_;
     cap_.filled = 0;
     cap_.musicalEnd = -1;
+    cap_.cycle0 = cycle_;
+    cap_.passesDone = 0;
     if (Layer* l = find(cap_.handle)) {
         l->start = a_;
+        l->stride = cap_.length;
         l->frames = 0;
         l->enabled = false;
         l->smoothed = 0.0f;
@@ -301,18 +337,34 @@ void LooperCore::beginCapture(int64_t clock) {
             if (!l.backing && l.handle != cap_.handle) l.enabled = false;
         }
     }
-    emit(kEvCaptureStarted, cap_.handle, a_, clock);
+    emit(kEvCaptureStarted, cap_.handle, a_, clock, cycle_);
 }
 
 void LooperCore::endCapturePass(int64_t musicalEnd) {
     cap_.musicalEnd = musicalEnd;
     cap_.state = CaptureState::Tail;
+    const int64_t passes = passesFor(musicalEnd, cap_.length);
+    if (passes > 1) {
+        // Move the top of the song to where this layer began, in steps of the other layers'
+        // song length so none of them shifts. Over a plain loop the new layer then starts the song.
+        int64_t song = 1;
+        for (int i = 0; i < numLayers_; ++i) {
+            if (layers_[i].handle != cap_.handle && layers_[i].frames > 0) song = lcm(song, layers_[i].passes);
+        }
+        const int64_t shift = cap_.cycle0 - floorMod(cap_.cycle0, song);
+        cap_.cycle0 -= shift;
+        cycle_ -= shift;
+    }
+    const int64_t phase = floorMod(cap_.cycle0, passes);
     if (Layer* l = find(cap_.handle)) {
         l->frames = musicalEnd;
+        l->passes = passes;
+        l->phase = phase;
         l->enabled = true;
-        l->smoothed = l->gain;
+        // A one-pass take is past its end here; a longer one may start mid-pass, so ramp in.
+        l->smoothed = passes > 1 ? 0.0f : l->gain;
     }
-    emit(kEvCapturePassEnded, cap_.handle, musicalEnd, clock_);
+    emit(kEvCapturePassEnded, cap_.handle, musicalEnd, clock_, phase);
 }
 
 void LooperCore::cancelCapture(bool tooShort) {
@@ -330,17 +382,27 @@ void LooperCore::stopCaptureAtPlayhead() {
         cancelCapture(false);
     } else if (cap_.state == CaptureState::Capturing) {
         const int64_t m = std::clamp<int64_t>(playhead_ - cap_.start, 0, cap_.length);
-        if (m < minTakeFrames_) cancelCapture(true);
-        else endCapturePass(m);
+        const int64_t whole = cap_.passesDone * cap_.length;
+        if (cap_.passesDone == 0) {
+            if (m < minTakeFrames_) cancelCapture(true);
+            else endCapturePass(m);
+        } else {
+            // Tapping Done just after a loop start means "that was the last pass".
+            const int64_t grace = std::min<int64_t>(sampleRate_, cap_.length / 4);
+            endCapturePass(m < grace ? whole : whole + m);
+        }
     }
 }
 
 void LooperCore::onWrap(int64_t clockNext) {
     ++loops_;
+    ++cycle_;
     if (cap_.state == CaptureState::Armed) {
         beginCapture(clockNext);
     } else if (cap_.state == CaptureState::Capturing) {
-        endCapturePass(cap_.length);
+        ++cap_.passesDone;
+        const int64_t whole = cap_.passesDone * cap_.length;
+        if (whole + cap_.length > cap_.buffer->capacity) endCapturePass(whole);
     }
 }
 
@@ -374,6 +436,7 @@ void LooperCore::completeBacking() {
     b_ = frames;
     // Close the loop and start repeating it immediately.
     playhead_ = 0;
+    cycle_ = 0;
     playing_ = true;
     pendingJump_ = -1;
     for (int i = 0; i < numLayers_; ++i) {
@@ -385,7 +448,7 @@ void LooperCore::completeBacking() {
 
 void LooperCore::fillCapture(int64_t clockEnd) {
     if (cap_.state != CaptureState::Capturing && cap_.state != CaptureState::Tail) return;
-    const int64_t limit = cap_.state == CaptureState::Tail ? cap_.musicalEnd : cap_.length;
+    const int64_t limit = cap_.state == CaptureState::Tail ? cap_.musicalEnd : cap_.buffer->capacity;
     const int64_t src0 = cap_.r0 + cap_.compensation;
     const int64_t oldest = clockEnd - kRingSize;
     float* dst = cap_.buffer->data.get();
@@ -398,7 +461,8 @@ void LooperCore::fillCapture(int64_t clockEnd) {
     }
     if (cap_.state == CaptureState::Tail && cap_.filled >= cap_.musicalEnd) {
         cap_.state = CaptureState::Idle;
-        emit(kEvCaptureCompleted, cap_.handle, cap_.musicalEnd, clockEnd);
+        const Layer* l = find(cap_.handle);
+        emit(kEvCaptureCompleted, cap_.handle, cap_.musicalEnd, clockEnd, l ? l->phase : 0);
     }
 }
 
@@ -445,7 +509,11 @@ void LooperCore::process(float* out, const float* in, int32_t frames) {
                     layer.smoothed += std::clamp(d, -gainStep_, gainStep_);
                 }
                 if (layer.smoothed <= 0.0f) continue;
-                const int64_t j = p - layer.start;
+                int64_t j = p - layer.start;
+                if (layer.passes > 1) {
+                    if (j < 0 || j >= layer.stride) continue;
+                    j += floorMod(cycle_ - layer.phase, layer.passes) * layer.stride;
+                }
                 if (j < 0 || j >= layer.frames) continue;
                 float e = 1.0f;
                 if (!layer.backing) {
@@ -478,8 +546,11 @@ void LooperCore::process(float* out, const float* in, int32_t frames) {
                         pendingJump_ = -1;
                         transportDir_ = 1;
                     } else {
+                        // Stopped: the next Play starts at the top of the song.
                         playing_ = false;
                         transportDir_ = 0;
+                        playhead_ = a_;
+                        cycle_ = 0;
                     }
                 }
             }
@@ -510,6 +581,8 @@ void LooperCore::publish() {
     sBackingFrames_.store(back_.state != BackingState::Idle ? back_.count : 0, std::memory_order_relaxed);
     sFilled_.store(cap_.filled, std::memory_order_relaxed);
     sLoops_.store(loops_, std::memory_order_relaxed);
+    sCycle_.store(cycle_, std::memory_order_relaxed);
+    sCaptureCycle_.store(cap_.cycle0, std::memory_order_relaxed);
     sPlaying_.store((playing_ && !(transportDir_ < 0 && pendingJump_ < 0)) ? 1 : 0, std::memory_order_relaxed);
     sCapture_.store(int32_t(cap_.state), std::memory_order_relaxed);
     sBacking_.store(int32_t(back_.state), std::memory_order_relaxed);

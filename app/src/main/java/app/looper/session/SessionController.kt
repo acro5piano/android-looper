@@ -80,6 +80,8 @@ class SessionController(
         val id: String,
         val createdAt: Long,
         val compensationFrames: Long,
+        val passFrames: Long,
+        val capacity: Long,
     ) {
         var startFrame: Long = 0
         var mixBefore: Map<String, Boolean>? = null
@@ -203,7 +205,10 @@ class SessionController(
                 engine.removeLayer(loaded.handle)
                 model.handle = null
             } else {
-                engine.addLayer(loaded.handle, t.startFrame, minOf(t.frameCount, loaded.frames), t.gain, t.enabled, false)
+                engine.addLayer(
+                    loaded.handle, t.startFrame, minOf(t.frameCount, loaded.frames), t.gain, t.enabled, false,
+                    t.passFrames, t.phase,
+                )
             }
         }
         phase = Phase.Idle
@@ -438,8 +443,9 @@ class SessionController(
     }
 
     /**
-     * Writes one pass of the loop (A–B), mixed as it plays now (enabled layers at their
-     * volumes), to a 16-bit WAV in [dir] named after the session. Returns null on failure.
+     * Writes the song (A–B repeated until every layer has played through), mixed as it
+     * plays now (enabled layers at their volumes), to a 16-bit WAV in [dir] named after
+     * the session. Returns null on failure.
      */
     suspend fun exportMix(dir: File): File? {
         if (backingHandle == null || phase != Phase.Idle) return null
@@ -453,12 +459,17 @@ class SessionController(
         val rate = sampleRate
         val title = session.title.ifBlank { defaultTitle }
         val sources = buildList {
-            if (session.backingEnabled) session.backingAssetId?.let { add(Triple(it, 0L, session.backingGain) to Long.MAX_VALUE) }
+            if (session.backingEnabled) {
+                session.backingAssetId?.let { add(Triple(it, 0L, session.backingGain) to Triple(Long.MAX_VALUE, 0L, 0)) }
+            }
             for (t in takes) {
                 val e = t.entity
-                if (t.saved && !t.deleted && !t.missing && e.enabled) add(Triple(e.assetId, e.startFrame, e.gain) to e.frameCount)
+                if (t.saved && !t.deleted && !t.missing && e.enabled) {
+                    add(Triple(e.assetId, e.startFrame, e.gain) to Triple(e.frameCount, e.passFrames, e.phase))
+                }
             }
         }
+        val cycles = songPasses(sources.map { (_, p) -> LoopMath.passes(p.first, p.second) })
         if (sources.isEmpty()) {
             message("Turn on a layer to share.")
             publish()
@@ -467,16 +478,20 @@ class SessionController(
         val result = runCatching {
             withContext(io) {
                 val assets = repo.load(sessionId)?.assets.orEmpty()
-                val layers = sources.mapNotNull { (src, frames) ->
+                val layers = sources.mapNotNull { (src, span) ->
                     val (assetId, start, gain) = src
+                    val (frames, passFrames, phase) = span
                     val file = assets[assetId]?.let { repo.files.fileFor(it.fileName) } ?: return@mapNotNull null
                     val samples = WavFiles.readFloat(file)
-                    Mixdown.Layer(if (samples.size > frames) samples.copyOf(frames.toInt()) else samples, start, gain)
+                    Mixdown.Layer(
+                        if (samples.size > frames) samples.copyOf(frames.toInt()) else samples, start, gain,
+                        passFrames, LoopMath.passes(frames, passFrames), phase,
+                    )
                 }
                 dir.mkdirs()
                 dir.listFiles()?.forEach { it.delete() }
                 val name = title.replace(Regex("""[\\/:*?"<>|]"""), "-").trim().ifEmpty { "Looper" }
-                File(dir, "$name.wav").also { Mixdown.writePcm16(it, Mixdown.mix(layers, a, b), rate) }
+                File(dir, "$name.wav").also { Mixdown.writePcm16(it, Mixdown.mix(layers, a, b, cycles), rate) }
             }
         }
         return result.onFailure {
@@ -487,7 +502,10 @@ class SessionController(
 
     // ------------------------------------------------------------------ overdubs
 
-    /** Records a new layer over every enabled layer, starting at A. */
+    /**
+     * Records a new layer over every enabled layer, starting at A. It keeps recording pass
+     * after pass until [finishEarly], so one layer can span many repeats of a short loop.
+     */
     fun overdub() {
         if (backingHandle == null || phase != Phase.Idle || !outputOpen || calibrating) return
         if (takes.count { !it.deleted } >= MAX_TAKES) {
@@ -522,7 +540,8 @@ class SessionController(
             val offset = prefs.offsetMs(recordingRouteKey())
             val comp = LoopMath.msToFrames(autoMs + offset, sampleRate)
                 .coerceIn(-sampleRate.toLong(), 2L * sampleRate)
-            val handle = engine.allocateBuffer(len)
+            val capacity = len * maxOf(1L, sampleRate.toLong() * MAX_BACKING_SECONDS / len)
+            val handle = engine.allocateBuffer(capacity)
             if (handle <= 0) {
                 message("Not enough memory to record. Close other apps and try again.")
                 closeMic()
@@ -533,7 +552,7 @@ class SessionController(
             }
             engine.addLayer(handle, a, 0, 1f, false, false)
             val startNow = !engine.snapshot().playing
-            pending = PendingCapture(handle, UUID.randomUUID().toString(), now(), comp)
+            pending = PendingCapture(handle, UUID.randomUUID().toString(), now(), comp, len, capacity)
             phase = Phase.Armed
             focus.request(::onAudioFocusLost)
             engine.armCapture(handle, CaptureMode.Overdub, comp, startNow)
@@ -823,9 +842,11 @@ class SessionController(
         session = session.copy(nextTakeNumber = number + 1)
         val entity = TakeEntity(
             id = p.id, sessionId = sessionId, number = number, name = "", createdAt = p.createdAt, notes = "",
-            assetId = UUID.randomUUID().toString(), startFrame = p.startFrame, frameCount = ev.frames, gain = 1f,
-            enabled = true, latencyCompensationFrames = p.compensationFrames, sampleRate = sampleRate,
+            assetId = UUID.randomUUID().toString(), startFrame = p.startFrame, frameCount = ev.frames,
+            passFrames = p.passFrames, phase = ev.phase,
+            gain = 1f, enabled = true, latencyCompensationFrames = p.compensationFrames, sampleRate = sampleRate,
         )
+        if (ev.frames >= p.capacity) message("Reached the ${MAX_BACKING_SECONDS / 60}-minute limit, so the layer was closed.")
         val model = TakeModel(entity.copy(name = defaultTakeName(entity)), ev.handle, saved = false)
         p.take = model
         takes += model
@@ -835,7 +856,7 @@ class SessionController(
     private fun onCaptureCompleted(ev: EngineEvent.CaptureCompleted) {
         val p = pending?.takeIf { it.handle == ev.handle } ?: return
         val t = p.take ?: return
-        t.entity = t.entity.copy(frameCount = ev.frames)
+        t.entity = t.entity.copy(frameCount = ev.frames, phase = ev.phase)
         pending = null
         preparingOverdub = false
         if (phase == Phase.CaptureTail || phase == Phase.Capturing) phase = Phase.Idle
@@ -1045,6 +1066,12 @@ class SessionController(
         Phase.Loading, Phase.PreparingMic, Phase.RecordingBacking, Phase.FinishingBacking, Phase.Armed, Phase.Capturing,
     )
 
+    /** Passes until the given layers line up again, capped at about ten minutes of audio. */
+    private fun songPasses(layerPasses: List<Int>): Int {
+        val len = (session.loopEndFrame - session.loopStartFrame).coerceAtLeast(1)
+        return LoopMath.songPasses(layerPasses, max = maxOf(1L, 600L * sampleRate / len).toInt())
+    }
+
     private fun defaultTakeName(e: TakeEntity): String =
         "Layer ${e.number + 1}"
 
@@ -1083,6 +1110,7 @@ class SessionController(
             null
         }
         val key = recordingRouteKey()
+        val song = songPasses(takes.filter { !it.deleted }.map { LoopMath.passes(it.entity.frameCount, it.entity.passFrames) })
         _state.value = SessionUiState(
             sessionId = sessionId,
             loading = !audioLoaded,
@@ -1100,6 +1128,9 @@ class SessionController(
             status = status,
             preparingMic = phase == Phase.PreparingMic,
             countdownMs = countdown,
+            overdubPass = if (phase == Phase.Capturing) (snap.cycle - snap.captureCycle + 1).toInt().coerceAtLeast(1) else 0,
+            songPass = Math.floorMod(snap.cycle, song.toLong()).toInt() + 1,
+            songPasses = song,
             recordedBackingFrames = snap.backingFramesRecorded,
             backingName = session.backingName.ifBlank { "Layer 1" },
             backingEnabled = session.backingEnabled,
@@ -1111,7 +1142,9 @@ class SessionController(
                     id = e.id, number = e.number, name = e.name, createdAt = e.createdAt, notes = e.notes,
                     startFrame = e.startFrame, frameCount = e.frameCount, gain = e.gain, enabled = e.enabled,
                     saved = t.saved, saveError = t.saveError, missingAudio = t.missing,
-                    outsideSelection = LoopMath.isOutsideSelection(e.startFrame, e.frameCount, a, b),
+                    outsideSelection = LoopMath.isOutsideSelection(
+                        e.startFrame, if (e.passFrames > 0) minOf(e.frameCount, e.passFrames) else e.frameCount, a, b,
+                    ),
                 )
             },
             inputLevel = if (inputOpen) snap.inputPeak else 0f,

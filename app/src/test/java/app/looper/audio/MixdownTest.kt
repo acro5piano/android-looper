@@ -22,6 +22,19 @@ class MixdownTest {
     }
 
     @Test
+    fun songRepeatsShortLayersUnderALongOne() {
+        val chords = Mixdown.Layer(FloatArray(1000) { 0.1f }, 0, 1f)
+        // Two passes of 1000 frames, first heard at song cycle 1.
+        val solo = Mixdown.Layer(FloatArray(2000) { if (it < 1000) 0.2f else 0.4f }, 0, 1f, passFrames = 1000, passes = 2, phase = 1)
+        val out = Mixdown.mix(listOf(chords, solo), 0, 1000, cycles = 4)
+        assertEquals(4000, out.size)
+        assertEquals(0.5f, out[500], 1e-6f) // cycle 0: solo's second pass
+        assertEquals(0.3f, out[1500], 1e-6f) // cycle 1: its first pass
+        assertEquals(0.5f, out[2500], 1e-6f)
+        assertEquals(0.3f, out[3500], 1e-6f)
+    }
+
+    @Test
     fun loudMixIsScaledBelowFullScale() {
         val out = Mixdown.mix(listOf(Mixdown.Layer(FloatArray(500) { 0.8f }, 0, 1f), Mixdown.Layer(FloatArray(500) { 0.8f }, 0, 1f)), 0, 500)
         assertEquals(0.99f, out.maxOf { abs(it) }, 1e-4f)

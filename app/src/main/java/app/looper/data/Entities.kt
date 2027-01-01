@@ -57,6 +57,10 @@ data class TakeEntity(
     /** Timeline position (backing frames) of the first recorded frame. */
     val startFrame: Long,
     val frameCount: Long,
+    /** Loop length while recording; a take longer than this spans several passes of the loop. */
+    val passFrames: Long,
+    /** Song cycle (mod its passes) at which the take's first pass plays. */
+    val phase: Int,
     val gain: Float,
     val enabled: Boolean,
     /** Latency correction that was applied while recording, for reference only. */

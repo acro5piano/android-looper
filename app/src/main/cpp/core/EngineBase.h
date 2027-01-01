@@ -38,7 +38,10 @@ public:
     std::vector<int64_t> loadWav(const std::string& path);  // [handle, sampleRate, frames] or [-1]
     std::string lastError();
 
-    bool addLayer(int32_t handle, int64_t start, int64_t frames, float gain, bool enabled, bool backing);
+    // stride = frames per pass for a layer that spans several passes of the loop (0 = one pass);
+    // phase = song cycle at which its first pass plays.
+    bool addLayer(int32_t handle, int64_t start, int64_t frames, float gain, bool enabled, bool backing,
+                  int64_t stride = 0, int64_t phase = 0);
     void removeLayer(int32_t handle);
     // Trims a completed recording to [frames] and boosts quiet recordings towards
     // kRecordingPeak. Call before writeWav and waveform.

@@ -421,8 +421,9 @@ private fun TransportBar(s: SessionUiState, c: SessionController, withMic: (MicA
                 s.status == TransportStatus.RecordingBacking -> "Recording  ${LoopMath.formatClock(s.recordedBackingFrames, sr)}"
                 s.status == TransportStatus.Armed && s.countdownMs != null ->
                     "Starts in ${"%.1f".format(s.countdownMs / 1000.0)} s"
-                s.status == TransportStatus.Overdubbing -> "Overdubbing"
-                s.hasBacking -> "${LoopMath.formatClock(s.playhead, sr)}  /  ${LoopMath.formatClock(s.loopEnd - s.loopStart, sr)}"
+                s.status == TransportStatus.Overdubbing -> if (s.overdubPass > 1) "Overdubbing  ·  pass ${s.overdubPass}" else "Overdubbing"
+                s.hasBacking -> "${LoopMath.formatClock(s.playhead, sr)}  /  ${LoopMath.formatClock(s.loopEnd - s.loopStart, sr)}" +
+                    if (s.songPasses > 1) "  ·  ${s.songPass}/${s.songPasses}" else ""
                 else -> "Tap Record and play"
             }
             val recording = s.status == TransportStatus.RecordingBacking || s.status == TransportStatus.Overdubbing

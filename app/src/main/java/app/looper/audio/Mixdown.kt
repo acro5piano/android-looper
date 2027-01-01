@@ -6,24 +6,43 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Offline mix of the audible layers, for sharing one pass of the loop as a file. */
+/** Offline mix of the audible layers, for sharing the song as a file. */
 object Mixdown {
-    class Layer(val samples: FloatArray, val startFrame: Long, val gain: Float)
+    /** A layer spanning several passes holds them back to back, [passFrames] apart, starting at song cycle [phase]. */
+    class Layer(
+        val samples: FloatArray,
+        val startFrame: Long,
+        val gain: Float,
+        val passFrames: Long = 0,
+        val passes: Int = 1,
+        val phase: Int = 0,
+    )
 
     /** Short fade at each layer's own edges so a partial layer doesn't click. */
     private const val EDGE_FADE_FRAMES = 96
 
-    /** One pass of [a, b): every layer at its timeline position and gain. Peaks above 0.99 are scaled down. */
-    fun mix(layers: List<Layer>, a: Long, b: Long): FloatArray {
-        val out = FloatArray((b - a).coerceAtLeast(0).toInt())
-        for (l in layers) {
-            val n = l.samples.size
-            val from = maxOf(0L, a - l.startFrame).toInt()
-            val to = minOf(n.toLong(), b - l.startFrame).toInt()
-            for (i in from until to) {
-                val edge = minOf(i, n - 1 - i)
-                val fade = if (edge < EDGE_FADE_FRAMES) (edge + 1f) / (EDGE_FADE_FRAMES + 1) else 1f
-                out[(l.startFrame + i - a).toInt()] += l.samples[i] * l.gain * fade
+    /**
+     * [cycles] passes of [a, b) from the top of the song: every layer at its timeline position
+     * and gain. Peaks above 0.99 are scaled down.
+     */
+    fun mix(layers: List<Layer>, a: Long, b: Long, cycles: Int = 1): FloatArray {
+        val len = (b - a).coerceAtLeast(0)
+        val out = FloatArray((len * cycles).toInt())
+        for (cycle in 0 until cycles) {
+            for (l in layers) {
+                val n = l.samples.size
+                // Span of the layer's samples that plays in this pass, and where it sits on the timeline.
+                val multi = l.passes > 1
+                val offset = if (multi) Math.floorMod(cycle - l.phase, l.passes) * l.passFrames else 0L
+                val spanEnd = if (multi) minOf(n.toLong(), offset + l.passFrames) else n.toLong()
+                val from = maxOf(offset, a - l.startFrame + offset)
+                val to = minOf(spanEnd, b - l.startFrame + offset)
+                for (i in from until to) {
+                    val s = i.toInt()
+                    val edge = minOf(s, n - 1 - s)
+                    val fade = if (edge < EDGE_FADE_FRAMES) (edge + 1f) / (EDGE_FADE_FRAMES + 1) else 1f
+                    out[(cycle * len + l.startFrame + i - offset - a).toInt()] += l.samples[s] * l.gain * fade
+                }
             }
         }
         val peak = out.maxOfOrNull { abs(it) } ?: 0f

@@ -46,4 +46,14 @@ class LoopMathTest {
         val t = 1_798_225_680_000L // 2026-12-25 19:08 UTC
         assertEquals("Fri Dec 25, 19:08", LoopMath.defaultTitle(t, ZoneOffset.UTC))
     }
+
+    @Test
+    fun passesPhaseAndSongLength() {
+        assertEquals(1, LoopMath.passes(500, 0))
+        assertEquals(1, LoopMath.passes(80, 100))
+        assertEquals(3, LoopMath.passes(250, 100))
+        assertEquals(1, LoopMath.songPasses(listOf(1, 1)))
+        assertEquals(12, LoopMath.songPasses(listOf(1, 4, 6)))
+        assertEquals(8, LoopMath.songPasses(listOf(7, 8), max = 20))
+    }
 }

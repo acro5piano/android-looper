@@ -26,6 +26,25 @@ object LoopMath {
     fun isOutsideSelection(start: Long, frames: Long, a: Long, b: Long): Boolean = overlap(start, frames, a, b) == null
 
     /**
+     * Passes of the loop a layer spans. A layer recorded over several passes holds them
+     * back to back, [passFrames] apart; 0 means it was recorded as a single pass.
+     */
+    fun passes(frames: Long, passFrames: Long): Int =
+        if (passFrames <= 0) 1 else maxOf(1L, (frames + passFrames - 1) / passFrames).toInt()
+
+    /** Passes after which every layer lines up again; capped so odd combinations stay listenable. */
+    fun songPasses(layerPasses: List<Int>, max: Int = 64): Int {
+        var song = 1L
+        for (p in layerPasses) {
+            song = song / gcd(song, p.toLong()) * p
+            if (song > max) return layerPasses.max()
+        }
+        return song.toInt()
+    }
+
+    private tailrec fun gcd(a: Long, b: Long): Long = if (b == 0L) a else gcd(b, a % b)
+
+    /**
      * Clamps a requested selection into the backing. Returns null when the
      * result would be shorter than the 500 ms minimum.
      */

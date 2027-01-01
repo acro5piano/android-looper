@@ -66,8 +66,8 @@ FN(jlongArray, loadWav)(JNIEnv* env, jobject, jlong p, jstring path) {
 FN(jstring, lastError)(JNIEnv* env, jobject, jlong p) { return env->NewStringUTF(E(p)->lastError().c_str()); }
 
 FN(jboolean, addLayer)(JNIEnv*, jobject, jlong p, jint h, jlong start, jlong frames, jfloat gain, jboolean on,
-                       jboolean backing) {
-    return E(p)->addLayer(h, start, frames, gain, on, backing);
+                       jboolean backing, jlong stride, jlong phase) {
+    return E(p)->addLayer(h, start, frames, gain, on, backing, stride, phase);
 }
 FN(void, removeLayer)(JNIEnv*, jobject, jlong p, jint h) { E(p)->removeLayer(h); }
 FN(jboolean, finishRecording)(JNIEnv*, jobject, jlong p, jint h, jlong frames) { return E(p)->finishRecording(h, frames); }

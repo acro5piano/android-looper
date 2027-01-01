@@ -83,7 +83,8 @@ std::vector<int64_t> EngineBase::loadWav(const std::string& path) {
     return {handle, wav.sampleRate, int64_t(wav.samples.size())};
 }
 
-bool EngineBase::addLayer(int32_t handle, int64_t start, int64_t frames, float gain, bool enabled, bool backing) {
+bool EngineBase::addLayer(int32_t handle, int64_t start, int64_t frames, float gain, bool enabled, bool backing,
+                          int64_t stride, int64_t phase) {
     std::lock_guard<std::mutex> lock(mu_);
     auto buffer = bufferLocked(handle);
     if (!buffer || !core_) return false;
@@ -95,6 +96,8 @@ bool EngineBase::addLayer(int32_t handle, int64_t start, int64_t frames, float g
     c.b = frames;
     c.gain = gain;
     c.flags = (enabled ? kLayerEnabled : 0) | (backing ? kLayerBacking : 0);
+    c.stride = stride;
+    c.phase = phase;
     postLocked(c);
     return true;
 }
@@ -252,7 +255,9 @@ std::vector<int64_t> EngineBase::snapshot() {
             s.backingState,
             int64_t(std::lround(s.inputPeak * 1000.0f)),
             int64_t(std::lround(s.outputPeak * 1000.0f)),
-            running_ ? 1 : 0};
+            running_ ? 1 : 0,
+            s.cycle,
+            s.captureCycle};
 }
 
 std::vector<int64_t> EngineBase::pollEvents() {
@@ -265,6 +270,7 @@ std::vector<int64_t> EngineBase::pollEvents() {
         out.push_back(e.handle);
         out.push_back(e.frames);
         out.push_back(e.clock);
+        out.push_back(e.extra);
     }
     return out;
 }

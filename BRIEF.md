@@ -1,5 +1,7 @@
 # Looper — Android implementation brief
 
+> Revised 2027-01-01: an overdub records until **Done** and may span several passes of the loop (see step 3).
+>
 > Revised 2026-12-26: renamed from "Guitar Practice Looper" (it is for any instrument), Record Take and Overdub merged into a single **Overdub**, Only/Undo/Redo and Practice Again removed, and the UI reduced to the essentials. The sections below reflect the revised scope.
 
 Build a working native Android app for a musician who wants to record a loop, play over it, layer overdubs and remember what to practice next. Deliver a runnable project. Use English for all UI text, errors, accessibility labels and documentation. Support Unicode in user notes and titles. Keep the app offline and usable without an account.
@@ -8,7 +10,7 @@ Build a working native Android app for a musician who wants to record a loop, pl
 
 1. Tap **+**, then **Record**. Ask for microphone access only when needed. No title, tempo or setup form is required.
 2. Play a chord progression. Tap **Done** to close the loop and immediately start repeating it.
-3. Tap **Overdub**. Start capturing at the next loop start while every enabled layer plays, finish after one pass and immediately play the new layer with the rest. Show a countdown and offer **Cancel** while armed.
+3. Tap **Overdub**. Start capturing at the next loop start while every enabled layer plays, keep recording pass after pass until **Done**, then immediately play the new layer with the rest. A layer spans a whole number of passes, so a long solo can ride a short chord loop; shorter layers repeat under longer ones. Show a countdown and offer **Cancel** while armed.
 4. Tap **Overdub** again to add another layer.
 5. Mute and unmute layers without restarting playback. Write a note such as “I rush the turnaround.” Leave the session. Reopen it tomorrow with the same audio, notes, loop and switches.
 
