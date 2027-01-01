@@ -35,6 +35,12 @@ class SessionFlowTest {
     private fun assertLevel(expected: Double, actual: Double, what: String) =
         assertTrue("$what: expected ≈$expected, got $actual", abs(expected - actual) < 0.02)
 
+    /** Taps Done just after the loop comes round, which keeps exactly one pass. */
+    private suspend fun finishAfterOnePass(h: Harness) {
+        h.until("second pass") { it.overdubPass == 2 }
+        h.controller.finishEarly()
+    }
+
     @Test
     fun backing_overdubs_mute_cancel_and_coldRestart() = runBlocking(main) {
         val id = UUID.randomUUID().toString()
@@ -64,6 +70,7 @@ class SessionFlowTest {
         h.until("armed with countdown") { it.status == TransportStatus.Armed && it.countdownMs != null }
         assertTrue(h.state.markersLocked)
         h.until("overdubbing 1") { it.status == TransportStatus.Overdubbing }
+        finishAfterOnePass(h)
         h.until("overdub 1 saved") { it.takes.size == 1 && it.takes[0].saved && it.status == TransportStatus.Playing }
         val take1 = h.state.takes[0]
         assertEquals("Layer 2", take1.name)
@@ -78,6 +85,7 @@ class SessionFlowTest {
         h.until("overdubbing 2") { it.status == TransportStatus.Overdubbing }
         assertTrue("overdub 1 stays on during capture", h.state.takes[0].enabled)
         assertLevel(0.3, h.level(300, 100), "backing + overdub 1 while recording overdub 2")
+        finishAfterOnePass(h)
         h.until("overdub 2 saved") { it.takes.size == 2 && it.takes.all { t -> t.saved } && it.status == TransportStatus.Playing }
         val take2 = h.state.takes[1]
         assertTrue(h.state.takes.all { it.enabled })
@@ -188,6 +196,49 @@ class SessionFlowTest {
     }
 
     @Test
+    fun overdubSpansSeveralPassesOfAShortLoop() = runBlocking(main) {
+        val id = UUID.randomUUID().toString()
+        val h = Harness(context, id, Harness.newScope(main))
+        h.start()
+        HostAudio.setConstantInput(h.engine, 0.1f)
+        h.controller.recordBacking()
+        h.until("recording") { it.status == TransportStatus.RecordingBacking && !it.preparingMic }
+        h.pump(1000)
+        h.controller.finishBacking()
+        h.until("looping") { it.hasBacking && it.pendingSaves == 0 }
+        val loopLen = h.state.loopEnd - h.state.loopStart
+        h.controller.stop()
+        h.pump(50)
+
+        // A solo over three passes of the chords: keep playing, then Done in the fourth pass.
+        HostAudio.setConstantInput(h.engine, 0.2f)
+        h.controller.overdub()
+        h.until("third pass") { it.overdubPass == 3 }
+        assertEquals("Overdubbing", h.state.status.label)
+        h.until("fourth pass") { it.overdubPass == 4 }
+        h.controller.finishEarly()
+        h.until("saved") { it.takes.size == 1 && it.takes[0].saved && it.pendingSaves == 0 }
+        assertEquals(3 * loopLen, h.state.takes[0].frameCount)
+        assertEquals(3, h.state.songPasses)
+        val stored = h.repo.load(id)!!.takes.single()
+        assertEquals(loopLen, stored.passFrames)
+        assertEquals(0, stored.phase)
+
+        // Sharing exports the whole song: three passes of the loop.
+        h.controller.stop()
+        h.pump(50)
+        val exported = h.controller.exportMix(File(context.cacheDir, "export-song"))!!
+        assertEquals(44L + 2 * 3 * loopLen, exported.length())
+
+        // Stop returns to the top of the song.
+        assertEquals(1, h.state.songPass)
+        h.controller.play()
+        h.until("second pass of the song") { it.songPass == 2 }
+        h.controller.close()
+        h.close()
+    }
+
+    @Test
     fun notesOnlySessionIsSaved_untouchedDraftIsNot() = runBlocking(main) {
         val untouched = UUID.randomUUID().toString()
         Harness(context, untouched, Harness.newScope(main)).let { h ->
@@ -284,6 +335,7 @@ class SessionFlowTest {
         HostAudio.setConstantInput(h.engine, 0.2f)
         h.controller.overdub()
         h.until("recording immediately") { it.status == TransportStatus.Overdubbing }
+        finishAfterOnePass(h)
         h.until("saved") { it.takes.size == 1 && it.takes[0].saved }
         val t = h.state.takes[0]
         assertEquals(48000L, t.startFrame)

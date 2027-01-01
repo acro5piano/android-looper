@@ -30,6 +30,7 @@ internal object NativeEngine {
     external fun lastError(ptr: Long): String
     external fun addLayer(
         ptr: Long, handle: Int, start: Long, frames: Long, gain: Float, enabled: Boolean, backing: Boolean,
+        stride: Long, phase: Long,
     ): Boolean
     external fun removeLayer(ptr: Long, handle: Int)
     external fun finishRecording(ptr: Long, handle: Int, frames: Long): Boolean

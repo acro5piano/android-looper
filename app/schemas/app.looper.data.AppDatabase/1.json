@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "708d51934c6169dfb7cfb3a33bf06be5",
+    "identityHash": "b641b4c274961680952c07577bb42235",
     "entities": [
       {
         "tableName": "sessions",
@@ -109,7 +109,7 @@
       },
       {
         "tableName": "takes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `number` INTEGER NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `notes` TEXT NOT NULL, `assetId` TEXT NOT NULL, `startFrame` INTEGER NOT NULL, `frameCount` INTEGER NOT NULL, `gain` REAL NOT NULL, `enabled` INTEGER NOT NULL, `latencyCompensationFrames` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`sessionId`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `number` INTEGER NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `notes` TEXT NOT NULL, `assetId` TEXT NOT NULL, `startFrame` INTEGER NOT NULL, `frameCount` INTEGER NOT NULL, `passFrames` INTEGER NOT NULL, `phase` INTEGER NOT NULL, `gain` REAL NOT NULL, `enabled` INTEGER NOT NULL, `latencyCompensationFrames` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`sessionId`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -162,6 +162,18 @@
           {
             "fieldPath": "frameCount",
             "columnName": "frameCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "passFrames",
+            "columnName": "passFrames",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "phase",
+            "columnName": "phase",
             "affinity": "INTEGER",
             "notNull": true
           },
@@ -281,7 +293,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '708d51934c6169dfb7cfb3a33bf06be5')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b641b4c274961680952c07577bb42235')"
     ]
   }
 }

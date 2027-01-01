@@ -41,6 +41,8 @@ struct Command {
     float gain = 1.0f;
     int32_t flags = 0;
     AudioBuffer* buffer = nullptr;
+    int64_t stride = 0;  // AddLayer: frames per pass of a multi-pass layer (0 = one pass)
+    int64_t phase = 0;   // AddLayer: song cycle at which the layer's first pass plays
     uint64_t seq = 0;
 };
 
@@ -50,10 +52,13 @@ constexpr int32_t kLayerBacking = 2;
 // ArmCapture flags
 constexpr int32_t kArmStartNow = 1;
 
+// A capture records pass after pass until it is finished (or its buffer is full). Its
+// length is a whole number of passes, except that finishing mid-pass keeps the partial
+// pass with silence for the rest. Shorter layers repeat under longer ones.
 enum EventType : int32_t {
-    kEvCaptureStarted = 1,    // frames = timeline start frame of the take
-    kEvCapturePassEnded = 2,  // frames = musical length; the take is now audible
-    kEvCaptureCompleted = 3,  // frames = final length; buffer is complete and immutable
+    kEvCaptureStarted = 1,    // frames = timeline start frame of the take, extra = song cycle
+    kEvCapturePassEnded = 2,  // frames = musical length, extra = phase; the take is now audible
+    kEvCaptureCompleted = 3,  // frames = final length, extra = phase; buffer is complete and immutable
     kEvCaptureCancelled = 4,  // frames = 1 when discarded for being too short
     kEvBackingCompleted = 5,  // frames = backing length; playback started at 0
     kEvBackingTooShort = 6,   // frames = recorded length
@@ -66,6 +71,7 @@ struct Event {
     int32_t handle = 0;
     int64_t frames = 0;
     int64_t clock = 0;
+    int64_t extra = 0;
 };
 
 // Values published by the audio thread for the UI.
@@ -78,6 +84,8 @@ struct CoreStatus {
     int64_t backingFrames;
     int64_t captureFilled;
     int64_t loops;
+    int64_t cycle;
+    int64_t captureCycle;
     int32_t playing;
     int32_t captureState;
     int32_t backingState;
@@ -117,6 +125,9 @@ private:
         AudioBuffer* buffer = nullptr;
         int64_t start = 0;
         int64_t frames = 0;  // playable frames
+        int64_t stride = 0;  // frames per pass
+        int64_t passes = 1;
+        int64_t phase = 0;
         float gain = 1.0f;
         float smoothed = 0.0f;
         bool enabled = false;
@@ -130,6 +141,8 @@ private:
         AudioBuffer* buffer = nullptr;
         int64_t start = 0;         // timeline frame of index 0
         int64_t length = 0;        // one pass
+        int64_t cycle0 = 0;        // song cycle of the first pass
+        int64_t passesDone = 0;
         int64_t compensation = 0;  // frames; positive = recording arrives late
         int64_t r0 = 0;            // render clock at which the pass started
         int64_t musicalEnd = -1;
@@ -146,7 +159,7 @@ private:
 
     void apply(const Command& c);
     Layer* find(int32_t handle);
-    void emit(int32_t type, int32_t handle, int64_t frames, int64_t clock);
+    void emit(int32_t type, int32_t handle, int64_t frames, int64_t clock, int64_t extra = 0);
     void onWrap(int64_t clockNext);
     void beginCapture(int64_t clock);
     void endCapturePass(int64_t musicalEnd);
@@ -185,6 +198,7 @@ private:
     int64_t pendingJump_ = -1; // jump target applied once faded out
     int64_t clock_ = 0;
     int64_t loops_ = 0;
+    int64_t cycle_ = 0;  // passes since playback started at the top of the song
     float limiterEnv_ = 0.0f;
 
     Capture cap_;
@@ -200,6 +214,8 @@ private:
     std::atomic<int64_t> sBackingFrames_{0};
     std::atomic<int64_t> sFilled_{0};
     std::atomic<int64_t> sLoops_{0};
+    std::atomic<int64_t> sCycle_{0};
+    std::atomic<int64_t> sCaptureCycle_{0};
     std::atomic<int32_t> sPlaying_{0};
     std::atomic<int32_t> sCapture_{0};
     std::atomic<int32_t> sBacking_{0};

@@ -41,6 +41,8 @@ class RepositoryTest {
         assertTrue(h.controller.setRange(4800, 52800))
         HostAudio.setConstantInput(h.engine, 0.2f)
         h.controller.overdub()
+        h.until("second pass") { it.overdubPass == 2 }
+        h.controller.finishEarly()
         h.until("overdub saved") { it.takes.size == 1 && it.takes[0].saved }
         h.controller.setNotes("original notes")
         h.controller.close()

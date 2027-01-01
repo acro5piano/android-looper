@@ -36,22 +36,22 @@ constexpr int SR = 48000;
 
 struct Snap {
     int64_t playhead, clock, a, b, timeline, backingFrames, filled, loops;
-    int64_t playing, capture, backing;
+    int64_t playing, capture, backing, cycle, captureCycle;
 };
 
 Snap snap(EngineBase& e) {
     auto v = e.snapshot();
-    return Snap{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10]};
+    return Snap{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[14], v[15]};
 }
 
 struct Ev {
-    int64_t type, handle, frames, clock;
+    int64_t type, handle, frames, clock, extra;
 };
 
 std::vector<Ev> events(EngineBase& e) {
     auto v = e.pollEvents();
     std::vector<Ev> out;
-    for (size_t i = 0; i + 3 < v.size(); i += 4) out.push_back(Ev{v[i], v[i + 1], v[i + 2], v[i + 3]});
+    for (size_t i = 0; i + 4 < v.size(); i += 5) out.push_back(Ev{v[i], v[i + 1], v[i + 2], v[i + 3], v[i + 4]});
     return out;
 }
 
@@ -332,6 +332,125 @@ int main() {
             }
             CHECK(snap(e).playing == (mode == 1 ? 1 : 0));
         }
+    });
+
+    run("overdub_spans_passes_until_done_and_short_layers_repeat", [] {
+        for (double doneAt : {2.5, 2.05}) {
+            OfflineEngine e;
+            e.openOutput(SR, 0);
+            const int64_t T = sec(1);
+            const int back = loadSignal(e, std::vector<float>(size_t(T), 0.1f), "b");
+            e.addLayer(back, 0, T, 1.0f, true, true);
+            e.setTimeline(T);
+            e.openInput(0, false);
+            // A different level in each pass, so the output shows which pass plays.
+            std::vector<float> sig(size_t(sec(4)));
+            for (size_t i = 0; i < sig.size(); ++i) sig[i] = 0.2f * float(1 + int64_t(i) / T);
+            e.setInputSignal(sig, 0);
+            const int cap = e.allocateBuffer(sec(10));
+            e.addLayer(cap, 0, 0, 1.0f, false, false);
+            e.armCapture(cap, int(CaptureMode::Overdub), 0, true);
+            auto during = e.render(sec(doneAt), 192);
+            // Not audible while still recording.
+            CHECK_NEAR(meanAbs(during, sec(1.1), sec(1.9)), 0.1, 1e-3);
+            CHECK(snap(e).capture == int(CaptureState::Capturing));
+            e.finishCaptureEarly();
+            e.render(sec(3) - sec(doneAt), 192);  // to the next loop start
+            auto ev = events(e);
+            const Ev* done = findEvent(ev, kEvCaptureCompleted);
+            // 0.5 s into the third pass keeps it; 50 ms in means the second pass was the last.
+            const int64_t expected = doneAt > 2.2 ? sec(2.5) : sec(2);
+            CHECK(done && std::llabs(done->frames - expected) <= 192);
+            CHECK(snap(e).cycle == 3);
+            auto song = e.render(sec(3), 192);
+            if (doneAt > 2.2) {
+                // Three passes (the last one partial), so cycle 3 is the top again.
+                CHECK_NEAR(meanAbs(song, sec(0.1), sec(0.9)), 0.3, 1e-3);
+                CHECK_NEAR(meanAbs(song, sec(1.1), sec(1.9)), 0.5, 1e-3);
+                CHECK_NEAR(meanAbs(song, sec(2.1), sec(2.4)), 0.7, 1e-3);
+                CHECK_NEAR(meanAbs(song, sec(2.6), sec(2.9)), 0.1, 1e-3);
+            } else {
+                // Two passes: cycles 3, 4, 5 play passes 2, 1, 2.
+                CHECK_NEAR(meanAbs(song, sec(0.1), sec(0.9)), 0.5, 1e-3);
+                CHECK_NEAR(meanAbs(song, sec(1.1), sec(1.9)), 0.3, 1e-3);
+                CHECK_NEAR(meanAbs(song, sec(2.1), sec(2.9)), 0.5, 1e-3);
+            }
+            // Stopping returns to the top of the song.
+            e.stop();
+            e.render(sec(0.1), 192);
+            Snap st = snap(e);
+            CHECK(st.playing == 0 && st.playhead == 0 && st.cycle == 0);
+            e.play();
+            CHECK_NEAR(meanAbs(e.render(sec(0.5), 192), sec(0.1), sec(0.5)), 0.3, 1e-3);
+        }
+    });
+
+    run("long_overdub_over_a_plain_loop_starts_the_song_and_ends_when_full", [] {
+        OfflineEngine e;
+        e.openOutput(SR, 0);
+        const int64_t T = sec(1);
+        const int back = loadSignal(e, std::vector<float>(size_t(T), 0.0f), "b");
+        e.addLayer(back, 0, T, 1.0f, true, true);
+        e.setTimeline(T);
+        e.play();
+        e.render(sec(1.5), 192);
+        e.openInput(0, false);
+        std::vector<float> sig(size_t(sec(6)));
+        for (size_t i = 0; i < sig.size(); ++i) sig[i] = 0.1f * float(int64_t(i) / T);  // 0.1 k during cycle k
+        e.setInputSignal(sig, 0);
+        const int cap = e.allocateBuffer(sec(3));  // room for three passes
+        e.addLayer(cap, 0, 0, 1.0f, false, false);
+        e.armCapture(cap, int(CaptureMode::Overdub), 0, false);
+        e.render(sec(3.5), 192);  // starts at cycle 2, fills at the cycle 5 wrap
+        auto ev = events(e);
+        const Ev* started = findEvent(ev, kEvCaptureStarted);
+        CHECK(started && started->extra == 2);
+        const Ev* done = findEvent(ev, kEvCaptureCompleted);
+        CHECK(done && done->frames == sec(3) && done->extra == 0);
+        // Its first pass is now the top of the song, and it keeps playing seamlessly.
+        CHECK(snap(e).cycle == 3);
+        auto song = e.render(sec(3), 192);
+        CHECK_NEAR(meanAbs(song, sec(0.1), sec(0.9)), 0.2, 1e-3);
+        CHECK_NEAR(meanAbs(song, sec(1.1), sec(1.9)), 0.3, 1e-3);
+        CHECK_NEAR(meanAbs(song, sec(2.1), sec(2.9)), 0.4, 1e-3);
+        e.stop();
+        e.render(sec(0.1), 192);
+        e.play();
+        CHECK_NEAR(meanAbs(e.render(sec(1), 192), sec(0.1), sec(0.9)), 0.2, 1e-3);
+    });
+
+    run("long_overdub_keeps_existing_long_layers_in_place", [] {
+        OfflineEngine e;
+        e.openOutput(SR, 0);
+        const int64_t T = sec(1);
+        const int back = loadSignal(e, std::vector<float>(size_t(T), 0.0f), "b");
+        // An earlier two-pass layer: 0.01 in its first pass, 0.02 in its second.
+        std::vector<float> two(size_t(2 * T));
+        for (size_t i = 0; i < two.size(); ++i) two[i] = int64_t(i) < T ? 0.01f : 0.02f;
+        const int old = loadSignal(e, two, "two");
+        e.addLayer(back, 0, T, 1.0f, true, true);
+        e.addLayer(old, 0, 2 * T, 1.0f, true, false, T, 0);
+        e.setTimeline(T);
+        e.play();
+        e.render(sec(2.5), 192);
+        e.openInput(0, false);
+        std::vector<float> sig(size_t(sec(8)));
+        for (size_t i = 0; i < sig.size(); ++i) sig[i] = 0.1f * float(int64_t(i) / T);
+        e.setInputSignal(sig, 0);
+        const int cap = e.allocateBuffer(sec(3));
+        e.addLayer(cap, 0, 0, 1.0f, false, false);
+        e.armCapture(cap, int(CaptureMode::Overdub), 0, false);
+        e.render(sec(3.5), 192);  // cycles 3, 4, 5; the song top may only move by 2 passes
+        auto ev = events(e);
+        const Ev* done = findEvent(ev, kEvCaptureCompleted);
+        CHECK(done && done->frames == sec(3) && done->extra == 1);
+        e.stop();
+        e.render(sec(0.1), 192);
+        e.play();
+        // Top of the song: the old layer's first pass with the new layer's last (0.5, from cycle 5).
+        auto top = e.render(sec(2), 192);
+        CHECK_NEAR(meanAbs(top, sec(0.1), sec(0.9)), 0.51, 1e-3);
+        CHECK_NEAR(meanAbs(top, sec(1.1), sec(1.9)), 0.32, 1e-3);
     });
 
     run("cancel_armed_restores_and_markers_locked", [] {

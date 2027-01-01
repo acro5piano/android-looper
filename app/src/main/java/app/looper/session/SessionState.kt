@@ -57,6 +57,11 @@ data class SessionUiState(
     val status: TransportStatus = TransportStatus.Loading,
     val preparingMic: Boolean = false,
     val countdownMs: Long? = null,
+    /** Pass being recorded (1-based) while overdubbing, else 0. */
+    val overdubPass: Int = 0,
+    /** Position in the song (1-based) when layers span several passes of the loop. */
+    val songPass: Int = 1,
+    val songPasses: Int = 1,
     val recordedBackingFrames: Long = 0,
     val backingName: String = "Layer 1",
     val backingEnabled: Boolean = true,

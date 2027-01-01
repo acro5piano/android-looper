@@ -53,13 +53,18 @@ The debug APK is not committed; build it with the command above (CI or a GitHub 
    earlier. Play, then tap **Done**: the loop closes and starts repeating. This first
    recording (Layer 1) sets the loop length.
 2. **Record** again to add a layer, while it plays or from Stopped. A countdown runs to
-   the next loop start (A), with **Cancel** available. One pass is recorded while you hear
-   every layer that is on; then the new layer joins the mix. **Done** ends it early.
+   the next loop start (A), with **Cancel** available. Recording goes on pass after pass
+   while you hear every layer that is on, until you tap **Done**; then the new layer joins
+   the mix. A layer is always a whole number of passes: **Done** during the first pass
+   keeps one pass, and later it keeps the pass you are in (silence after Done), unless you
+   tap it just after the loop comes round (within 1 s). So a 4-chord loop can carry a
+   solo over 8 passes; shorter layers repeat under longer ones, the position line shows
+   the song pass (e.g. `3/8`), and **Stop** returns to the top of the song.
 3. Every layer has an on/off switch (tap the row or the switch) and a ⋮ menu with
    **Volume**, **Rename** and **Delete**. Layer 1 can only be deleted when it's the last one.
 4. Drag the A/B handles under the waveform to loop a section; tap the waveform to seek.
    **Full loop** appears when a section is selected. Markers are locked while recording.
-5. **Share** (top right) exports one pass of the loop (A–B) as you hear it now — enabled
+5. **Share** (top right) exports the song (A–B repeated until every layer has played through) as you hear it now — enabled
    layers at their volumes — as a 16-bit WAV and opens the share sheet (LINE, mail, AI apps…).
 6. **⚙** (top right): routes, microphone choice, recording offset per route,
    **Measure latency**, and optional echo cancellation.
